@@ -16,8 +16,28 @@ struct CustomConf
     unsigned int userStatus;
     /** Log every received / sent message (protocol debugging) */
     bool logPackets;
-    /** Interval of status (F8D7) refresh [ms] */
+    /** Interval of status (F8D7) refresh [ms]; vendor application uses 2000 */
     unsigned int statusInterval;
+    /** Set bit 0x02 in F8D7 status byte. Vendor application sets it ONLY in the message
+        sent while it is shutting down, so it has to stay off for the handset to show
+        "PC available". */
+    bool statusBit1;
+    /** Set bit 0x01 in F8D7 status byte = "Skype unavailable / logged out" in the vendor application. Keep off. */
+    bool statusBit0;
+    /** Send F8E8 (vendor application sends it in reply to the Skype version query) once after connecting */
+    bool sendVersion;
+    /** Notify handset (F8D1 + F8D3) about calls started in tSIP, not from the handset */
+    bool notifyOutgoing;
+    /** Use F8EC (vendor application) instead of F8D3 to tell handset that call dialed on it is connected */
+    bool outgoingConnectEC;
+    /** Handset signalling for incoming call: 0 = F8D1 only, 1 = F8D1 + F8E5 0x22, 2 = F8D1 (outgoing kind) + F8EC (default, rings the handset), 3 = F8D1 + F8EC */
+    int incomingRingMode;
+    /** Incoming call answered in tSIP window: tell handset call is connected (F8D3) instead of ended */
+    bool answeredInTsipConnected;
+    /** Delay [ms] between dialing on handset and sending "connected" to handset (tSIP v1 interface cannot report remote answer) */
+    unsigned int outgoingConnectDelay;
+    /** If 0..255: send this raw value as F8D7 payload instead of the computed one (experiments). -1 = off */
+    int statusOverride;
 
     CustomConf(void);
     void toJson(Json::Value &jv) const;

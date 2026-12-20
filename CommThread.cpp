@@ -59,10 +59,12 @@ enum {
 enum {
     PC_CALLER_INFO      = 0xF8D1,   ///< [id][0x16 incoming / 0x10 outgoing][n][name...]
     PC_CALL_PROCEEDING  = 0xF8D2,   ///< [id] (sent after PC_CALL_ACCEPTED for handset-originated call)
-    PC_CALL_CONNECTED   = 0xF8D3,   ///< [id]
+    PC_CALL_CONNECTED   = 0xF8D3,   ///< [id] vendor app: sent when incoming call was answered on handset (after F8C4)
+    PC_CALL_CONNECTED_OUT = 0xF8EC, ///< [id] vendor app: sent when call dialed on handset (F8C3 + F8C5) is answered (Skype INPROGRESS)
     PC_CALL_END         = 0xF8D4,   ///< [id] call ended by PC/remote side
     PC_CALL_RELEASE     = 0xF8D5,   ///< [id] release call ID (also as ack of DEV_HANGUP)
-    PC_STATUS           = 0xF8D7,   ///< [status << 4 | 0x02 (Skype API available) | 0x01 (logged in)]
+    PC_STATUS           = 0xF8D7,   ///< [status << 4 | 0x01 (Skype NOT available / logged out)]; bit 0x02 is set by the vendor app ONLY when it exits
+    PC_SKYPE_VERSION    = 0xF8E8,   ///< header only (length 4); vendor app sends it after Skype version reply
     PC_CALL_ACCEPTED    = 0xF8E1,   ///< [id] call dialed on handset accepted
     PC_QUERY            = 0xF8E5,
     PC_TIME             = 0xF8EA    ///< [year-1900][month 1..12][day][hour][min][sec]
@@ -173,6 +175,7 @@ private:
     unsigned char callId;
     int prevCallState;
     int prevRingState;
+    std::string selectedNumber;     ///< number reported by handset in F8E3 (used by following F8C3 with empty number)
 
     void SetState(CallState s) {
         if (s != state)
@@ -278,9 +281,19 @@ int GiantPhone::Receive(std::vector<unsigned char> &msg, bool &complete) {
 
 int GiantPhone::SendStatus(void) {
     lastStatusTick = GetTickCount();
-    unsigned char status = ((customConf.userStatus & 0x0F) << 4) | 0x02;
-    if (customConf.userStatus != 0)
-        status |= 0x01;     // logged in
+    /* Vendor application (SKYLINK 2-in-1 Phone Utility.exe 2.0.0.11):
+        - periodic F8D7 (timer 2000 ms): bits 7..4 = user status (ONLINE = 1 ...),
+          bit 0x01 = Skype NOT available (set for "Skype API not available", "connecting refused",
+          "pending authorization" and LOGGEDOUT, cleared for ONLINE/AWAY/DND...), bit 0x02 cleared
+        - F8D7 sent from the shutdown routine: bit 0x02 SET
+       so for a working "PC available, online" state the byte is 0x10. */
+    unsigned char status = (customConf.userStatus & 0x0F) << 4;
+    if (customConf.statusBit0)
+        status |= 0x01;
+    if (customConf.statusBit1)
+        status |= 0x02;
+    if (customConf.statusOverride >= 0)
+        status = static_cast<unsigned char>(customConf.statusOverride);
     return Send(PC_STATUS, status);
 }
 
@@ -322,6 +335,8 @@ int GiantPhone::EndCall(void) {
 
 int GiantPhone::Init(void) {
     int status = SendStatus();
+    if (status == 0 && customConf.sendVersion)
+        status = Send(PC_SKYPE_VERSION, NULL, 0);
     if (status == 0)
         status = SendTime();
     return status;
@@ -356,9 +371,14 @@ int GiantPhone::HandleMessage(const std::vector<unsigned char> &msg) {
                 status = Send(PC_CALL_RELEASE, id);
             break;
         }
-        if (number.empty()) {
+        if (number.empty() && !selectedNumber.empty()) {
+            // vendor application dials the number received earlier in F8E3 when F8C3 carries no digits
+            number = selectedNumber;
+            LOG("Giant: using number selected on handset [%s]", number.c_str());
+        } else if (number.empty()) {
             LOG("Giant: redial requested");     // tSIP: "call" key with empty number = redial
         }
+        selectedNumber.clear();
         PressDigits(number);
         PressKey(KEY_CALL_MAKE_ANSWER);
         SetState(OUTGOING);
@@ -401,6 +421,20 @@ int GiantPhone::HandleMessage(const std::vector<unsigned char> &msg) {
         PressDigits(digits);
         break;
     }
+    case DEV_LIST: {
+        // [type][n][m][number: n bytes][name: m bytes]; type 0/2 = number selected / entered on handset
+        if (plen < 3)
+            break;
+        unsigned int type = p[0];
+        unsigned int n = p[1];
+        if (n > plen - 3)
+            n = plen - 3;
+        std::string number(p + 3, p + 3 + n);
+        LOG("Giant: handset number info, type %u, number [%s]", type, number.c_str());
+        if (type == 0 || type == 2)
+            selectedNumber = number;
+        break;
+    }
     case DEV_OPEN_CONFIRM:
         LOG("Giant: open confirm");
         break;
@@ -409,11 +443,11 @@ int GiantPhone::HandleMessage(const std::vector<unsigned char> &msg) {
         break;
     case DEV_C5:
     case DEV_C7:
-    case DEV_LIST:
     case DEV_QUERY_REPLY:
     case DEV_PHONEBOOK:
     case DEV_E8:
     case DEV_EB:
+    case 0xF8E9:    // sent by handset right after connecting, ignored by vendor application
         break;
     default:
         LOG("Giant: unknown opcode 0x%04X", opcode);
@@ -429,23 +463,49 @@ int GiantPhone::HandleTsipState(void) {
     if (s.ringState && !prevRingState && state == IDLE) {
         callId = AllocCallId();
         LOG("Giant: incoming call from [%s], call ID 0x%02X", s.display.c_str(), callId);
-        status = SendCallerInfo(callId, true, s.display);
+        /* Vendor application sends only F8D1 (0x16) for incoming call, but the tested handset (GE 28300) then shows
+           the number without ringing. customConf.incomingRingMode:
+           0 - F8D1 (0x16) only (vendor application behavior); 1 - F8D1 (0x16) + F8E5 0x22 (handset did not ring);
+           2 - F8D1 (0x10) + F8EC (default; the sequence makes the handset ring, tested); 3 - F8D1 (0x16) + F8EC (untested) */
+        int mode = customConf.incomingRingMode;
+        status = SendCallerInfo(callId, mode != 2, s.display);
+        if (status == 0 && mode == 1)
+            status = Send(PC_QUERY, static_cast<unsigned char>(0x22));
+        if (status == 0 && (mode == 2 || mode == 3))
+            status = Send(PC_CALL_CONNECTED_OUT, callId);
         SetState(INCOMING);
     } else if (state == INCOMING && prevRingState && !s.ringState) {
-        // ringing stopped without answering on handset: caller gave up, call rejected
-        // or answered in tSIP window - stop ringing handset
-        status = EndCall();
-    } else if (state == OUTGOING) {
-        if (s.callState) {
-            // plugin interface v1 does not report remote answer - treat call as connected once it exists
+        if (s.callState && customConf.answeredInTsipConnected) {
+            // ringing stopped but call is still there: answered in tSIP window
+            LOG("Giant: call 0x%02X answered in tSIP", callId);
             SetState(CONNECTED);
             status = Send(PC_CALL_CONNECTED, callId);
-        } else if (GetTickCount() - stateTick > 5000) {
+        } else {
+            // ringing stopped without answering on handset: caller gave up or call rejected - stop ringing handset
+            status = EndCall();
+        }
+    } else if (state == OUTGOING) {
+        if (s.callState && GetTickCount() - stateTick >= customConf.outgoingConnectDelay) {
+            // plugin interface v1 does not report remote answer - treat call as connected once it exists
+            SetState(CONNECTED);
+            if (customConf.outgoingConnectEC)
+                status = Send(PC_CALL_CONNECTED_OUT, callId);
+            else
+                status = Send(PC_CALL_CONNECTED, callId);
+        } else if (!s.callState && GetTickCount() - stateTick > 5000) {
             LOG("Giant: tSIP did not start call dialed on handset");
             status = EndCall();
         }
     } else if (state == CONNECTED && prevCallState && !s.callState) {
         status = EndCall();
+    } else if (state == IDLE && s.callState && !prevCallState && !s.ringState && customConf.notifyOutgoing) {
+        // call started in tSIP (not from handset): tell handset about it (best effort, protocol guessed)
+        callId = AllocCallId();
+        LOG("Giant: outgoing call started in tSIP [%s], call ID 0x%02X", s.display.c_str(), callId);
+        status = SendCallerInfo(callId, false, s.display);
+        if (status == 0)
+            status = Send(customConf.outgoingConnectEC ? PC_CALL_CONNECTED_OUT : PC_CALL_CONNECTED, callId);
+        SetState(CONNECTED);
     }
 
     prevCallState = s.callState;

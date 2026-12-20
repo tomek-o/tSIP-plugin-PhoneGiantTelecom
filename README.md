@@ -1,6 +1,6 @@
 # tSIP-plugin-PhoneGiantTelecom
 
-**EXPERIMENTAL, untested with real hardware.** tSIP phone plugin for Giant Telecom USB DECT "Skype" phones:
+**EXPERIMENTAL.** Tested with one GE 28300 / SKYLINK 2-in-1 handset (status, dialing from handset, incoming and outgoing calls, call timer, volume); not everything is implemented. tSIP phone plugin for Giant Telecom USB DECT "Skype" phones:
 
 | Device | USB VID:PID |
 |---|---|
@@ -59,15 +59,17 @@ The installer's `config.cfg` contains `2-in-1 Phone / 0fd1 / 0004`.
 |---|---|---|
 | F8C3 | `id, kind, n, digits[n]` | Number dialed on handset → Skype `CALL <digits>`. `kind` 0x17 = voicemail, `n` = 0 = redial |
 | F8C4 | `id` | Incoming call answered on handset → `SET CALL x STATUS INPROGRESS` |
-| F8C5 | `id` | Used during voicemail playback (PC answers with F8EC) |
+| F8C5 | `id` | Sent by handset right after F8C3 (acknowledges the call it dialed) |
 | F8C6 | `id` / `F0` | Hangup / reject on handset → `SET CALL x STATUS FINISHED` |
 | F8C7 | | Stored only |
 | F8C8 | `id, n, digits[n]` | DTMF during call → `SET CALL x DTMF d` |
-| F8E3 | | Contact list related |
+| F8E3 | `type, n, m, number[n], name[m]` | Number selected / entered on handset (type 0 or 2). Vendor app stores it and dials it when the following F8C3 has `n` = 0 |
 | F8E4 | `id, ...` | Hold / resume (`STATUS ONHOLD` / `INPROGRESS`) |
-| F8E5 | | Reply to PC query F8E5 |
+| F8E5 | `sub` | Handset event, e.g. 0x24 sent before dialing; ignored here |
 | F8E6 | | Phonebook related |
 | F8E8 | | Stored only |
+| F8E1 | `id` | Sent by handset ~1 s after F8D1 / F8EC; ignored by vendor app |
+| F8E9 | 22 bytes | Sent by handset right after connecting; ignored by vendor app |
 | F8EB | 1 byte | Notifies UI |
 | F8ED | | "open confirm" |
 
@@ -77,30 +79,36 @@ The installer's `config.cfg` contains `2-in-1 Phone / 0fd1 / 0004`.
 |---|---|---|
 | F8D1 | `id, 0x16 / 0x10, n, name[n]` | Caller / callee name, max 17 characters. 0x16 = incoming call (ring), 0x10 = outgoing |
 | F8D2 | `id` | Sent after F8E1 for a call dialed on the handset |
-| F8D3 | `id` | Call connected (Skype INPROGRESS) |
+| F8D3 | `id` | Call connected; vendor app sends it when an incoming call was answered on handset (after F8C4) |
 | F8D4 | `id` | Call ended by PC / remote side (FINISHED, MISSED, REFUSED, BUSY, CANCELLED, FAILED). Followed by F8D5 |
 | F8D5 | `id` | Release call ID. Sent alone as the reply to F8C6 |
 | F8D6 | | User status related |
-| F8D7 | `status<<4 \| 0x02 (Skype API available) \| 0x01 (logged in)` | PC / Skype status. Status: 0 offline, 1 online, 2 SkypeMe, 3 away, 4 N/A, 5 DND, 6 invisible |
+| F8D7 | `status<<4 \| 0x01 (Skype NOT available / logged out) \| 0x02 (PC application exiting)` | PC / Skype status, sent by the vendor app every 2 s. Status: 0 offline, 1 online, 2 SkypeMe, 3 away, 4 N/A, 5 DND, 6 invisible. Normal "online" value is **0x10**; with bit 0x02 or 0x01 set the handset shows "PC unavailable" |
 | F8D9 | | Contact (buddy) status / name |
 | F8E1 | `id` | Call dialed on handset accepted / routed |
-| F8E5 | `sub, ...` | Queries, e.g. ringer / audio settings (sub 0x22, 0x23, 0x30-0x34, 0x3A) |
+| F8E5 | `sub` | Length 5, one byte: 0x22, 0x23, 0x30-0x34, 0x3A (settings / call related, exact meaning unknown). 0x22 did not make the tested handset ring |
 | F8E7 | | User status / voicemail list |
-| F8E8 | none | Sent with Skype version |
+| F8E8 | none | Sent with Skype version; plugin sends it once after connecting |
 | F8EA | `year-1900, month(1-12), day, hour, min, sec` | Set handset clock |
-| F8EC | `id` | Reply to F8C5 during voicemail |
+| F8EC | `id` | Outgoing call is connected: vendor app sends it when a call dialed on the handset is answered (Skype INPROGRESS). For a call that was not dialed on the handset it makes the handset ring |
 
 ## Implemented call flows
 
-- **Startup:** F8D7 (status, by default 0x13 = online, API available, logged in) and F8EA (time). F8D7 is repeated
-  every `statusInterval` ms, and the time every 5 minutes.
-- **Outgoing call from handset:** F8C3 → digit keys and `KEY_CALL_MAKE_ANSWER` to tSIP; PC replies F8E1, F8D2 and F8D1
-  (0x10, number). When tSIP has a call: F8D3. If tSIP doesn't start the call within 5 s: F8D4 and F8D5.
-- **Incoming call:** tSIP `Ring(1)` → F8D1 (new id, 0x16, caller). Handset answer F8C4 → `KEY_CALL_MAKE_ANSWER`
-  and F8D3. Ringing stopped in tSIP → F8D4 and F8D5.
+- **Startup:** F8D7 (status, by default 0x10 = online), F8E8 and F8EA (time). F8D7 is repeated
+  every `statusInterval` ms (default 2000), and the time every 5 minutes.
+- **Outgoing call from handset:** F8E3 (selected number) + F8C3 (empty number = use the number from F8E3) → digit keys and
+  `KEY_CALL_MAKE_ANSWER` to tSIP; PC replies F8E1, F8D2 and F8D1 (0x10, number), handset sends F8C5. When tSIP has a call:
+  F8EC (`outgoingConnectEC`; F8D3 if disabled, which left the handset on "connecting"). If tSIP doesn't start the call
+  within 5 s: F8D4 and F8D5. tSIP plugin interface v1 cannot report remote answer, so "connected" is sent as soon as the call exists
+  (`outgoingConnectDelay` can postpone it).
+- **Incoming call:** tSIP `Ring(1)` → see `incomingRingMode` below. Handset answer F8C4 → `KEY_CALL_MAKE_ANSWER`
+  and F8D3. Answered in tSIP window → F8D3 (`answeredInTsipConnected`; otherwise the handset shows an ended call with 0 duration).
+  Ringing stopped and no call left → F8D4 and F8D5.
+- **Call started in tSIP:** F8D1 (0x10, number) + F8EC; the handset rings so the user can take the call over
+  (`notifyOutgoing`).
 - **Hangup on handset:** F8C6 → `KEY_CALL_HANGUP` and F8D5. **Hangup in tSIP:** F8D4 and F8D5.
 - **DTMF:** F8C8 → digit keys.
-- Not implemented: voicemail, hold, contact list and phonebook.
+- Not implemented: voicemail, hold, contact list and phonebook (the handset's contact list is fed by Skype in the vendor app).
 
 ## Configuration
 
@@ -112,11 +120,32 @@ The plugin reads `PhoneGiantTelecom.cfg`, which is JSON and sits next to the DLL
     "pid": 4,
     "userStatus": 1,
     "logPackets": true,
-    "statusInterval": 5000
+    "statusInterval": 2000,
+    "statusBit0": false,
+    "statusBit1": false,
+    "sendVersion": true,
+    "statusOverride": -1,
+    "notifyOutgoing": true,
+    "outgoingConnectEC": true,
+    "outgoingConnectDelay": 0,
+    "incomingRingMode": 2,
+    "answeredInTsipConnected": true
 }
 ```
 
 `vid` 4049 is 0x0FD1. With `logPackets` on, every message is logged; please attach that log when reporting problems.
+
+| Field | Meaning |
+|---|---|
+| `statusInterval` | F8D7 period [ms]; vendor app uses 2000 |
+| `statusBit0` / `statusBit1` | Set 0x01 / 0x02 in the F8D7 byte (both make the handset show "PC unavailable"; leave off) |
+| `statusOverride` | 0..255: send this raw F8D7 byte instead of the computed one; -1 = off |
+| `sendVersion` | Send F8E8 once after connecting |
+| `notifyOutgoing` | Tell the handset about calls started in tSIP (F8D1 0x10 + F8EC), which makes it ring |
+| `outgoingConnectEC` | Use F8EC (vendor app) instead of F8D3 as "connected" for a call dialed on the handset |
+| `outgoingConnectDelay` | Delay [ms] before that "connected" message |
+| `incomingRingMode` | 0 = F8D1 0x16 only (vendor app behavior; tested handset shows number but does not ring), 1 = + F8E5 0x22 (no ring), **2 = F8D1 0x10 + F8EC (default, rings)**, 3 = F8D1 0x16 + F8EC (untested) |
+| `answeredInTsipConnected` | Incoming call answered in tSIP: send F8D3 instead of ending the call on the handset |
 
 ## Building
 
