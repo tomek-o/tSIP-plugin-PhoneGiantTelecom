@@ -326,8 +326,14 @@ int GiantPhone::EndCall(void) {
     if (state == IDLE)
         return 0;
     LOG("Giant: ending call 0x%02X from PC side", callId);
-    int status = Send(PC_CALL_END, callId);
-    if (status == 0)
+    int status = 0;
+    /* Vendor application sends only F8D4 when the remote side ends a call (F8D5 is the reply to F8C6 from handset).
+       Sending F8D4 + F8D5 back-to-back (call dialed on the handset, missed incoming call) left the handset in
+       "Net In Use" until it was reconnected. */
+    int mode = customConf.remoteEndMode;
+    if (mode == 0 || mode == 1)
+        status = Send(PC_CALL_END, callId);
+    if (status == 0 && (mode == 1 || mode == 2))
         status = Send(PC_CALL_RELEASE, callId);
     SetState(IDLE);
     return status;

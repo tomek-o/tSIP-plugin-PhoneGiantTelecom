@@ -16,6 +16,7 @@ CustomConf::CustomConf(void):
     outgoingConnectEC(true),
     incomingRingMode(2),
     answeredInTsipConnected(true),
+    remoteEndMode(0),
     outgoingConnectDelay(0),
     statusOverride(-1)
 {
@@ -36,6 +37,7 @@ void CustomConf::toJson(Json::Value &jv) const
     jv["outgoingConnectEC"] = outgoingConnectEC;
     jv["incomingRingMode"] = incomingRingMode;
     jv["answeredInTsipConnected"] = answeredInTsipConnected;
+    jv["remoteEndMode"] = remoteEndMode;
     jv["outgoingConnectDelay"] = outgoingConnectDelay;
     jv["statusOverride"] = statusOverride;
 }
@@ -63,6 +65,9 @@ void CustomConf::fromJson(const Json::Value &jv)
     if (incomingRingMode < 0 || incomingRingMode > 3)
         incomingRingMode = 2;
     jv.getBool("answeredInTsipConnected", answeredInTsipConnected);
+    jv.getInt("remoteEndMode", remoteEndMode);
+    if (remoteEndMode < 0 || remoteEndMode > 2)
+        remoteEndMode = 0;
     jv.getUInt("outgoingConnectDelay", outgoingConnectDelay);
     if (outgoingConnectDelay > 60000)
         outgoingConnectDelay = 60000;

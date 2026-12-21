@@ -34,6 +34,9 @@ struct CustomConf
     int incomingRingMode;
     /** Incoming call answered in tSIP window: tell handset call is connected (F8D3) instead of ended */
     bool answeredInTsipConnected;
+    /** Call ended by remote side / caller gave up: 0 = F8D4 only (vendor application), 1 = F8D4 + F8D5 (previous behavior,
+        handset showed "Net In Use" afterwards), 2 = F8D5 only */
+    int remoteEndMode;
     /** Delay [ms] between dialing on handset and sending "connected" to handset (tSIP v1 interface cannot report remote answer) */
     unsigned int outgoingConnectDelay;
     /** If 0..255: send this raw value as F8D7 payload instead of the computed one (experiments). -1 = off */

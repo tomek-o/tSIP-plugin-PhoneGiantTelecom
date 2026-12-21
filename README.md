@@ -80,7 +80,7 @@ The installer's `config.cfg` contains `2-in-1 Phone / 0fd1 / 0004`.
 | F8D1 | `id, 0x16 / 0x10, n, name[n]` | Caller / callee name, max 17 characters. 0x16 = incoming call (ring), 0x10 = outgoing |
 | F8D2 | `id` | Sent after F8E1 for a call dialed on the handset |
 | F8D3 | `id` | Call connected; vendor app sends it when an incoming call was answered on handset (after F8C4) |
-| F8D4 | `id` | Call ended by PC / remote side (FINISHED, MISSED, REFUSED, BUSY, CANCELLED, FAILED). Followed by F8D5 |
+| F8D4 | `id` | Call ended by PC / remote side (FINISHED, MISSED, REFUSED, BUSY, CANCELLED, FAILED). Vendor app sends it alone, without F8D5 |
 | F8D5 | `id` | Release call ID. Sent alone as the reply to F8C6 |
 | F8D6 | | User status related |
 | F8D7 | `status<<4 \| 0x01 (Skype NOT available / logged out) \| 0x02 (PC application exiting)` | PC / Skype status, sent by the vendor app every 2 s. Status: 0 offline, 1 online, 2 SkypeMe, 3 away, 4 N/A, 5 DND, 6 invisible. Normal "online" value is **0x10**; with bit 0x02 or 0x01 set the handset shows "PC unavailable" |
@@ -103,7 +103,9 @@ The installer's `config.cfg` contains `2-in-1 Phone / 0fd1 / 0004`.
   (`outgoingConnectDelay` can postpone it).
 - **Incoming call:** tSIP `Ring(1)` → see `incomingRingMode` below. Handset answer F8C4 → `KEY_CALL_MAKE_ANSWER`
   and F8D3. Answered in tSIP window → F8D3 (`answeredInTsipConnected`; otherwise the handset shows an ended call with 0 duration).
-  Ringing stopped and no call left → F8D4 and F8D5.
+  Ringing stopped and no call left → F8D4 (see `remoteEndMode`).
+- **Remote side ends a call / caller gives up (missed call):** F8D4 only (`remoteEndMode`); F8D5 is the reply to F8C6. The handset
+  answers F8D4 with F8C7, which is ignored.
 - **Call started in tSIP:** F8D1 (0x10, number) + F8EC; the handset rings so the user can take the call over
   (`notifyOutgoing`).
 - **Hangup on handset:** F8C6 → `KEY_CALL_HANGUP` and F8D5. **Hangup in tSIP:** F8D4 and F8D5.
@@ -129,7 +131,8 @@ The plugin reads `PhoneGiantTelecom.cfg`, which is JSON and sits next to the DLL
     "outgoingConnectEC": true,
     "outgoingConnectDelay": 0,
     "incomingRingMode": 2,
-    "answeredInTsipConnected": true
+    "answeredInTsipConnected": true,
+    "remoteEndMode": 0
 }
 ```
 
@@ -146,6 +149,7 @@ The plugin reads `PhoneGiantTelecom.cfg`, which is JSON and sits next to the DLL
 | `outgoingConnectDelay` | Delay [ms] before that "connected" message |
 | `incomingRingMode` | 0 = F8D1 0x16 only (vendor app behavior; tested handset shows number but does not ring), 1 = + F8E5 0x22 (no ring), **2 = F8D1 0x10 + F8EC (default, rings)**, 3 = F8D1 0x16 + F8EC (untested) |
 | `answeredInTsipConnected` | Incoming call answered in tSIP: send F8D3 instead of ending the call on the handset |
+| `remoteEndMode` | Call ended by the remote side or caller gave up (missed call): **0 = F8D4 only (vendor app)**, 1 = F8D4 + F8D5 (handset stayed in "Net In Use" until reconnected), 2 = F8D5 only |
 
 ## Building
 
