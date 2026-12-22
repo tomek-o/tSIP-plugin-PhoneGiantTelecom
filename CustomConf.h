@@ -1,6 +1,8 @@
 #ifndef CustomConfH
 #define CustomConfH
 
+#include <string>
+
 namespace Json
 {
     class Value;
@@ -37,6 +39,12 @@ struct CustomConf
     /** Call ended by remote side / caller gave up: 0 = F8D4 only (vendor application), 1 = F8D4 + F8D5 (previous behavior,
         handset showed "Net In Use" afterwards), 2 = F8D5 only */
     int remoteEndMode;
+    /** Direct access to Unix /dev/hidrawN (for Wine, where the HID device path may be rejected by CreateFile):
+        0 = off (use Windows HID API only), 1 = fallback (use it when the HID API cannot open the device),
+        2 = use only this method */
+    int unixHidraw;
+    /** Unix hidraw node, e.g. "/dev/hidraw0"; empty = find it by VID/PID in /sys/class/hidraw */
+    std::string unixHidrawDevice;
     /** Delay [ms] between dialing on handset and sending "connected" to handset (tSIP v1 interface cannot report remote answer) */
     unsigned int outgoingConnectDelay;
     /** If 0..255: send this raw value as F8D7 payload instead of the computed one (experiments). -1 = off */

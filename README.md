@@ -132,7 +132,9 @@ The plugin reads `PhoneGiantTelecom.cfg`, which is JSON and sits next to the DLL
     "outgoingConnectDelay": 0,
     "incomingRingMode": 2,
     "answeredInTsipConnected": true,
-    "remoteEndMode": 0
+    "remoteEndMode": 0,
+    "unixHidraw": 0,
+    "unixHidrawDevice": ""
 }
 ```
 
@@ -149,9 +151,34 @@ The plugin reads `PhoneGiantTelecom.cfg`, which is JSON and sits next to the DLL
 | `outgoingConnectDelay` | Delay [ms] before that "connected" message |
 | `incomingRingMode` | 0 = F8D1 0x16 only (vendor app behavior; tested handset shows number but does not ring), 1 = + F8E5 0x22 (no ring), **2 = F8D1 0x10 + F8EC (default, rings)**, 3 = F8D1 0x16 + F8EC (untested) |
 | `answeredInTsipConnected` | Incoming call answered in tSIP: send F8D3 instead of ending the call on the handset |
+| `unixHidraw` | Wine only: 0 = off (default), 1 = use Unix `/dev/hidrawN` directly when the Windows HID API cannot open the device, 2 = use only this method. See "Running under Wine" |
+| `unixHidrawDevice` | Wine only: Unix node such as `/dev/hidraw0`; empty = find it by VID/PID in `/sys/class/hidraw` |
 | `remoteEndMode` | Call ended by the remote side or caller gave up (missed call): **0 = F8D4 only (vendor app)**, 1 = F8D4 + F8D5 (handset stayed in "Net In Use" until reconnected), 2 = F8D5 only |
 
 ## Building
 
 `make` (Linux, mingw-w64 i686 cross-compiler) or `mingw32-make CROSS=` from MSYS2 mingw32. The tSIP source tree is
 expected in `../tSIP`.
+
+## Running under Wine
+
+The handset appears in Wine as HID device `\\?\hid#vid_0fd1&pid_0004&mi_03#...`, so with a recent Wine and access to `/dev/hidraw*` the
+plugin should work without any change. Problem seen with this handset: its USB serial number string is garbage
+(`HID_UNIQ` contains control characters), and winebus.sys puts it into the device instance ID. `CreateFile` on such a path fails
+with error 123 (ERROR_INVALID_NAME), and the log shows e.g.
+
+```
+Giant: HID enumeration:
+\\?\hid#vid_0fd1&pid_0004&mi_03#256&\u0003\u00013\u00E6&0&0&0#{...}: CreateFile failed, error 123
+```
+
+For this case the plugin can open the Unix device node directly through Wine's `\\?\unix\` path prefix. Set in `customConf`:
+
+```json
+"unixHidraw": 1
+```
+
+The plugin then looks for `/sys/class/hidraw/hidrawN/device/uevent` with `HID_ID=0003:00000FD1:00000004` and opens `/dev/hidrawN`
+(`unixHidrawDevice` sets the node explicitly). The user running Wine needs read/write access to the node. Reports read from hidraw
+have no report ID byte; the plugin handles that. This mode is experimental; with `logPackets` on, the `Giant: HID enumeration:` block
+in the tSIP log shows what was found.

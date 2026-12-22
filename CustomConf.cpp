@@ -17,6 +17,8 @@ CustomConf::CustomConf(void):
     incomingRingMode(2),
     answeredInTsipConnected(true),
     remoteEndMode(0),
+    unixHidraw(0),
+    unixHidrawDevice(""),
     outgoingConnectDelay(0),
     statusOverride(-1)
 {
@@ -38,6 +40,8 @@ void CustomConf::toJson(Json::Value &jv) const
     jv["incomingRingMode"] = incomingRingMode;
     jv["answeredInTsipConnected"] = answeredInTsipConnected;
     jv["remoteEndMode"] = remoteEndMode;
+    jv["unixHidraw"] = unixHidraw;
+    jv["unixHidrawDevice"] = unixHidrawDevice;
     jv["outgoingConnectDelay"] = outgoingConnectDelay;
     jv["statusOverride"] = statusOverride;
 }
@@ -65,6 +69,10 @@ void CustomConf::fromJson(const Json::Value &jv)
     if (incomingRingMode < 0 || incomingRingMode > 3)
         incomingRingMode = 2;
     jv.getBool("answeredInTsipConnected", answeredInTsipConnected);
+    jv.getInt("unixHidraw", unixHidraw);
+    if (unixHidraw < 0 || unixHidraw > 2)
+        unixHidraw = 0;
+    jv.getString("unixHidrawDevice", unixHidrawDevice);
     jv.getInt("remoteEndMode", remoteEndMode);
     if (remoteEndMode < 0 || remoteEndMode > 2)
         remoteEndMode = 0;

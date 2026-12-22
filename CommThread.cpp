@@ -550,12 +550,19 @@ int GiantPhone::Poll(void) {
 DWORD WINAPI CommThreadProc(LPVOID data) {
     HidDevice hidDevice;
     unsigned int loopCnt = 0;
+    std::string lastDiag;
 
     LOG("Running Giant Telecom phone comm thread, VID:PID = %04X:%04X", customConf.vid, customConf.pid);
 
     while (connected) {
         if (loopCnt % 40 == 0) {
-            int status = hidDevice.Open(customConf.vid, customConf.pid, NULL, NULL, PKT_LEN + 1);
+            int status = HidDevice::E_ERR_NOTFOUND;
+            if (customConf.unixHidraw != 2)
+                status = hidDevice.Open(customConf.vid, customConf.pid, NULL, NULL, PKT_LEN + 1);
+            else
+                hidDevice.ClearDiagnostics();
+            if (status != 0 && customConf.unixHidraw >= 1)
+                status = hidDevice.OpenUnixHidraw(customConf.vid, customConf.pid, customConf.unixHidrawDevice, PKT_LEN + 1);
             if (status == 0) {
                 int inLen = 0, outLen = 0, featLen = 0;
                 hidDevice.GetReportLengths(inLen, outLen, featLen);
@@ -574,8 +581,15 @@ DWORD WINAPI CommThreadProc(LPVOID data) {
                 }
                 hidDevice.Close();
                 LOG("Giant phone disconnected");
-            } else if (loopCnt % 400 == 0) {
-                LOG("Error opening Giant Telecom phone: %s", HidDevice::GetErrorDesc(status).c_str());
+            } else {
+                // log enumeration details whenever they change (e.g. Wine/winebus does not expose the device)
+                std::string diag = hidDevice.GetDiagnostics();
+                if (diag != lastDiag) {
+                    lastDiag = diag;
+                    LOG("Giant: HID enumeration:\n%s", diag.c_str());
+                }
+                if (loopCnt % 400 == 0)
+                    LOG("Error opening Giant Telecom phone: %s", HidDevice::GetErrorDesc(status).c_str());
             }
         }
         loopCnt++;
